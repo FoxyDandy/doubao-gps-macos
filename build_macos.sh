@@ -16,10 +16,15 @@ if [ ! -d ".venv" ]; then python3 -m venv .venv; fi
 ./.venv/bin/python -m pip install -U pip >/dev/null
 ./.venv/bin/python -m pip install -U -r requirements.txt pyinstaller
 
+META_FLAGS=""
+for _d in apple-compress click flask itsdangerous markupsafe opentelemetry-api packaging pyimg4 werkzeug pymobiledevice3; do
+  META_FLAGS="$META_FLAGS --copy-metadata $_d"
+done
+
 echo "=== 2/4 building worker (console binary)"
 rm -rf build_worker dist_worker
 ./.venv/bin/pyinstaller --noconfirm --clean --console --onefile --name gps_worker \
-  --collect-all pymobiledevice3 \
+  --collect-all pymobiledevice3 $META_FLAGS \
   --distpath dist_worker --workpath build_worker --specpath build_worker \
   location_worker.py
 
@@ -29,7 +34,7 @@ rm -rf build dist
   --add-data "web:web" \
   --add-binary "dist_worker/gps_worker:." \
   --hidden-import location_worker \
-  --collect-all pymobiledevice3 \
+  --collect-all pymobiledevice3 $META_FLAGS \
   --collect-all webview \
   app.py
 

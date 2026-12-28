@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>iOS GPS 模擬器</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<style>
+  :root{
+    --bg:#0d1117; --panel:#151b23; --panel2:#1b2330; --line:#26303d;
+    --txt:#e6edf3; --dim:#8b98a9; --accent:#2f9cf4; --ok:#35c46a; --warn:#f5a524; --err:#f05252;
+  }
+  *{box-sizing:border-box;}
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--txt);
+    font:14px/1.55 "Segoe UI","Microsoft JhengHei",system-ui,sans-serif;}
+  #app{display:grid;grid-template-columns:360px 1fr;height:100%;}
+
+  /* ---- 左側 ---- */
+  aside{display:flex;flex-direction:column;border-right:1px solid var(--line);background:var(--panel);
+    overflow-y:auto;}
+  .brand{display:flex;align-items:center;gap:10px;padding:16px 18px 12px;}
+  .brand h1{font-size:15px;margin:0;letter-spacing:.3px;}
+  .brand small{color:var(--dim);font-size:11px;}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--dim);box-shadow:0 0 0 3px #ffffff10;}
+  .dot.ok{background:var(--ok)} .dot.warn{background:var(--warn)} .dot.err{background:var(--err)}
+
+  .card{margin:0 12px 12px;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px 13px;}
+  .card h2{margin:0 0 10px;font-size:12px;font-weight:600;color:var(--dim);letter-spacing:.8px;text-transform:uppercase;}
+
+  .dev-name{font-size:14px;font-weight:600;margin-bottom:2px;}
+  .dev-sub{color:var(--dim);font-size:12px;}
+  .status-line{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12.5px;color:var(--txt);}
+  .status-line span{color:var(--dim);}
+
+  button{font:inherit;border:1px solid var(--line);background:#212b38;color:var(--txt);
+    border-radius:9px;padding:8px 12px;cursor:pointer;transition:.15s;}
+  button:hover{background:#2a3646;border-color:#3a4759;}
+  button:disabled{opacity:.45;cursor:not-allowed;}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#04121f;font-weight:700;}
+  button.primary:hover{filter:brightness(1.08);}
+  button.danger{background:#3a1d22;border-color:#63323b;color:#ffc9cf;}
+  button.ghost{background:transparent;}
+  .row{display:flex;gap:8px;}
+  .row > *{flex:1;}
+
+  label.f{display:block;font-size:11.5px;color:var(--dim);margin:8px 0 4px;}
+  input[type=text],input[type=number]{width:100%;background:#0f151d;border:1px solid var(--line);
+    color:var(--txt);border-radius:8px;padding:8px 10px;font:inherit;}
+  input:focus{outline:none;border-color:var(--accent);}
+
+  .search-wrap{position:relative;}
+  #results{position:absolute;z-index:600;left:0;right:0;top:calc(100% + 4px);background:#111823;
+    border:1px solid var(--line);border-radius:10px;overflow:hidden;display:none;box-shadow:0 12px 28px #0009;}
+  #results div{padding:9px 11px;font-size:12.5px;cursor:pointer;border-bottom:1px solid #1c2532;}
+  #results div:last-child{border-bottom:none;}
+  #results div:hover{background:#1a2432;}
+
+  .coords{display:flex;gap:8px;}
+  .presets{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px;}
+  .presets button{font-size:11.5px;padding:5px 9px;border-radius:20px;background:#1a2432;}
+
+  .hint{font-size:11.5px;color:var(--dim);line-height:1.5;margin-top:9px;}
+  label.chk{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--txt);
+    margin-top:10px;cursor:pointer;user-select:none;}
+  label.chk input{accent-color:var(--accent);width:14px;height:14px;}
+
+  #log{font-family:ui-monospace,Consolas,monospace;font-size:11px;line-height:1.6;color:#9fb0c3;
+    max-height:190px;overflow:auto;white-space:pre-wrap;word-break:break-all;}
+  #log b{color:var(--err);font-weight:400;}
+  #log i{color:var(--warn);font-style:normal;}
+
+  /* ---- 地圖 ---- */
+  main{position:relative;}
+  #map{position:absolute;inset:0;background:#0b1017;}
+  .leaflet-container{background:#0b1017;}
+  .map-badge{position:absolute;left:16px;top:16px;z-index:500;background:#0d1117e0;backdrop-filter:blur(6px);
+    border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:12px;color:var(--dim);}
+  .map-badge strong{color:var(--txt);font-family:ui-monospace,Consolas,monospace;font-weight:600;}
+  .map-actions{position:absolute;right:16px;bottom:24px;z-index:500;display:flex;flex-direction:column;gap:8px;}
+  .map-actions button{box-shadow:0 8px 22px #0008;}
+
+  .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(80px);z-index:2000;
+    background:#1b2330;border:1px solid var(--line);color:var(--txt);padding:10px 16px;border-radius:10px;
+    font-size:12.5px;opacity:0;transition:.25s;pointer-events:none;}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+  .toast.err{border-color:#63323b;color:#ffc9cf;}
+  .toast.ok{border-color:#2a6b45;}
+  @media (max-width:760px){
+    #app{grid-template-columns:300px 1fr;}
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside>
+    <div class="brand">
+      <div class="dot" id="pill"></div>
+      <div>
+        <h1>iOS GPS 模擬器</h1>
+        <small>接上 iPhone · 選點 · 一鍵改定位</small>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>裝置</h2>
+      <div class="dev-name" id="devName">尚未連線</div>
+      <div class="dev-sub" id="devSub">請用 USB 連接 iPhone 並解鎖</div>
+      <div class="status-line"><div class="dot" id="pill2"></div><span id="statusText">待機中</span></div>
+      <div class="row" style="margin-top:11px">
+        <button id="btnRefresh" class="ghost">重新偵測</button>
+        <button id="btnConnect" class="primary">連線手機</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>選擇位置</h2>
+      <div class="search-wrap">
+        <input id="q" type="text" placeholder="搜尋地點，例如：台北 101" autocomplete="off" />
+        <div id="results"></div>
+      </div>
+      <div class="coords" style="margin-top:9px">
+        <div>
+          <label class="f">緯度 lat</label>
+          <input id="lat" type="number" step="0.000001" placeholder="25.033964" />
+        </div>
+        <div>
+          <label class="f">經度 lon</label>
+          <input id="lon" type="number" step="0.000001" placeholder="121.564468" />
+        </div>
+      </div>
+      <div class="presets" id="presets"></div>
+      <div class="hint">也可直接在地圖上點一下放圖釘，座標會自動填入。</div>
+    </div>
+
+    <div class="card">
+      <h2>模擬</h2>
+      <div class="row">
+        <button id="btnSim" class="primary">模擬這個位置</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="btnClear" class="danger">恢復真實 GPS</button>
+      </div>
+      <div class="hint">按下方的常用地點按鈕時，會自動在那個地點附近隨機偏移約 20 m（每按一次都不同）；地圖點選或手動輸入則為精確點。</div>
+      <div class="hint">模擬期間手機的「定位服務」會回報這裡的座標；按「恢復真實 GPS」或關閉本程式即回到實際位置。</div>
+    </div>
+
+    <div class="card">
+      <h2>紀錄</h2>
+      <div id="log"></div>
+    </div>
+  </aside>
+
+  <main>
+    <div id="map"></div>
+    <div class="map-badge" id="badge">未選擇位置</div>
+    <div class="map-actions">
+      <button id="btnLocate" class="ghost">回到我的圖釘</button>
+    </div>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const PRESETS = [
+  {n:'南崁鴻海', lat:25.0521362, lon:121.2864053},
+  {n:'大巨蛋', lat:25.042303, lon:121.559515},
+];
+
+const DEFAULT_POINT = {n:'南崁鴻海', lat:25.0521362, lon:121.2864053};
+const JITTER_METERS = 20;
+let map, marker, picked = null, lastOffset = 0, basePoint = null;
+
+// 以目標點為圓心，隨機取 0～JITTER_METERS 公尺的一點（面積均勻）
+function offsetPoint(lat, lon, meters){
+  const R = 6378137;
+  const bearing = Math.random() * Math.PI * 2;
+  const dist = meters * Math.sqrt(Math.random());
+  const dLat = (dist * Math.cos(bearing)) / R * 180 / Math.PI;
+  const dLon = (dist * Math.sin(bearing)) / (R * Math.cos(lat * Math.PI / 180)) * 180 / Math.PI;
+  return {lat: lat + dLat, lon: lon + dLon, dist};
+}
+
+function initMap(){
+  map = L.map('map', {zoomControl:false, attributionControl:true})
+        .setView([DEFAULT_POINT.lat, DEFAULT_POINT.lon], 16);
+  L.control.zoom({position:'bottomleft'}).addTo(map);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(map);
+  map.on('click', (e)=>{ setPin(e.latlng.lat, e.latlng.lng); lastOffset = 0; updateBadge(); });
+}
+
+function setPin(lat, lon, fly=false, isBase=true){
+  picked = {lat, lon};
+  if(isBase) basePoint = {lat, lon};   // 使用者選的「實際位置」，隨機偏移都以它為圓心
+  if(!marker){
+    marker = L.marker([lat,lon], {draggable:true}).addTo(map);
+    marker.on('dragend', ()=>{
+      const p = marker.getLatLng();
+      picked = {lat:p.lat, lon:p.lng};
+      basePoint = {lat:p.lat, lon:p.lng};
+      lastOffset = 0;
+      $('lat').value = p.lat.toFixed(6);
+      $('lon').value = p.lng.toFixed(6);
+      updateBadge();
+    });
+  } else {
+    marker.setLatLng([lat,lon]);
+  }
+  $('lat').value = lat.toFixed(6);
+  $('lon').value = lon.toFixed(6);
+  if(fly) map.flyTo([lat,lon], Math.max(map.getZoom(), 14), {duration:.8});
+  updateBadge();
+}
+
+function updateBadge(){
+  if(!picked){ $('badge').textContent = '未選擇位置'; return; }
+  const off = lastOffset > 0 ? ` <span style="color:var(--accent)">+${lastOffset.toFixed(0)} m</span>` : '';
+  $('badge').innerHTML = `圖釘 <strong>${picked.lat.toFixed(6)}, ${picked.lon.toFixed(6)}</strong>${off}`;
+}
+
+function toast(msg, kind=''){
+  const t = $('toast');
+  t.textContent = msg;
+  t.className = 'toast show ' + kind;
+  clearTimeout(t._h);
+  t._h = setTimeout(()=> t.className='toast', 2600);
+}
+
+async function api(path, body){
+  const opt = body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {};
+  const r = await fetch(path, opt);
+  return r.json();
+}
+
+// ---------- 搜尋 ----------
+let searchTimer;
+$('q').addEventListener('input', ()=>{
+  clearTimeout(searchTimer);
+  const q = $('q').value.trim();
+  if(q.length < 2){ $('results').style.display='none'; return; }
+  searchTimer = setTimeout(async ()=>{
+    const data = await api('/api/search?q=' + encodeURIComponent(q));
+    const box = $('results');
+    if(!data.results || !data.results.length){ box.style.display='none'; return; }
+    box.innerHTML = data.results.map((r,i)=>
+      `<div data-i="${i}">${r.name.replace(/</g,'&lt;')}</div>`).join('');
+    [...box.children].forEach(el=>{
+      el.onclick = ()=>{
+        const r = data.results[+el.dataset.i];
+        lastOffset = 0;
+        setPin(r.lat, r.lon, true);
+        $('q').value = r.name.split(',')[0];
+        box.style.display='none';
+      };
+    });
+    box.style.display='block';
+  }, 380);
+});
+document.addEventListener('click', (e)=>{
+  if(!e.target.closest('.search-wrap')) $('results').style.display='none';
+});
+
+// ---------- 預設點 ----------
+// ---------- 預設點：每次點擊都重新隨機偏移約 20 m ----------
+$('presets').innerHTML = PRESETS.map((p,i)=>`<button data-i="${i}">${p.n}</button>`).join('');
+[...$('presets').children].forEach(el=>{
+  el.onclick = ()=>{
+    const p = PRESETS[+el.dataset.i];
+    basePoint = {lat: p.lat, lon: p.lon};              // 圓心＝該地點的真實座標
+    const o = offsetPoint(p.lat, p.lon, JITTER_METERS); // 每按一次都重新抽
+    lastOffset = o.dist;
+    setPin(o.lat, o.lon, true, false);
+    toast(`${p.n} +${o.dist.toFixed(0)} m 隨機偏移`, 'ok');
+  };
+});
+
+// ---------- 動作 ----------
+$('btnRefresh').onclick = async ()=>{
+  toast('偵測中…');
+  const d = await api('/api/refresh', {});
+  if(d.devices && d.devices.length){
+    const dev = d.devices[0];
+    $('devName').textContent = dev.name || 'iPhone';
+    $('devSub').textContent = `${dev.model || ''} · iOS ${dev.ios || '?'} · ${dev.connection}`;
+    toast('找到裝置：' + (dev.name||'iPhone'), 'ok');
+  } else {
+    $('devName').textContent = '尚未連線';
+    $('devSub').textContent = '請用 USB 連接 iPhone 並解鎖';
+    toast('沒有偵測到 iPhone', 'err');
+  }
+};
+
+$('btnConnect').onclick = async ()=>{
+  $('btnConnect').disabled = true;
+  await api('/api/connect', {});
+  toast('開始連線，請保持手機解鎖…');
+  poll();
+};
+
+$('btnSim').onclick = async ()=>{
+  const lat = parseFloat($('lat').value), lon = parseFloat($('lon').value);
+  if(Number.isNaN(lat) || Number.isNaN(lon)){
+    toast('請先在地圖點選位置或輸入座標', 'err'); return;
+  }
+  const r = await api('/api/simulate', {lat, lon});
+  if(!r.ok) toast(r.error || '失敗', 'err');
+  else if(r.note === 'preparing') toast('尚未連線，已開始連線後送出座標…');
+  else toast(`已送出${lastOffset > 0 ? '（偏移 ' + lastOffset.toFixed(0) + ' m）' : ''}`, 'ok');
+  poll();
+};
+
+$('btnClear').onclick = async ()=>{
+  await api('/api/clear', {});
+  toast('已送出「恢復真實 GPS」', 'ok');
+  poll();
+};
+
+$('btnLocate').onclick = ()=>{ if(picked) map.flyTo([picked.lat, picked.lon], 15); };
+
+// ---------- 狀態輪詢 ----------
+const STATE_TXT = {idle:'待機中', detecting:'偵測裝置…', mounting:'掛載 DDI…', connecting:'建立連線…',
+  ready:'已連線', simulating:'模擬中', error:'錯誤'};
+
+async function poll(){
+  try{
+    const s = await api('/api/status');
+    const cls = s.state==='error' ? 'err' : (s.state==='ready'||s.state==='simulating') ? 'ok' : 'warn';
+    $('pill').className = 'dot ' + cls;
+    $('pill2').className = 'dot ' + cls;
+    $('statusText').textContent = (STATE_TXT[s.state] || s.state) + (s.state==='error' ? '' : '');
+    if(s.device){
+      $('devName').textContent = s.device.name || 'iPhone';
+      $('devSub').textContent = `${s.device.model||''} · iOS ${s.device.ios||'?'} · ${s.device.connection||''}`;
+    }
+    $('btnConnect').disabled = ['detecting','mounting','connecting'].includes(s.state);
+    $('log').innerHTML = s.logs.map(l=>{
+      const cls = l.level==='error' ? 'b' : l.level==='debug' ? '' : '';
+      return `<div><span style="opacity:.5">${l.t}</span> <span class="${cls}">${l.text.replace(/</g,'&lt;')}</span></div>`;
+    }).join('');
+    $('log').scrollTop = $('log').scrollHeight;
+    if(s.state==='error' && s.message !== window._lastErr){
+      window._lastErr = s.message;
+      toast(s.message, 'err');
+    }
+  }catch(e){ /* server 可能正在重啟 */ }
+}
+
+function applyDefaultTarget(){
+  // 啟動即把目標設在南崁鴻海，並加上約 20 m 的隨機偏移
+  basePoint = {lat: DEFAULT_POINT.lat, lon: DEFAULT_POINT.lon};
+  const p = offsetPoint(DEFAULT_POINT.lat, DEFAULT_POINT.lon, JITTER_METERS);
+  lastOffset = p.dist;
+  setPin(p.lat, p.lon, false, false);
+  map.setView([p.lat, p.lon], 16);
+  updateBadge();
+}
+
+// 手動改經緯度時，以輸入值當作新的圓心
+['lat','lon'].forEach(id=>{
+  $(id).addEventListener('change', ()=>{
+    const la = parseFloat($('lat').value), lo = parseFloat($('lon').value);
+    if(!Number.isNaN(la) && !Number.isNaN(lo)){
+      basePoint = {lat: la, lon: lo};
+      picked = {lat: la, lon: lo};
+      lastOffset = 0;
+      if(marker) marker.setLatLng([la, lo]);
+      updateBadge();
+    }
+  });
+});
+
+initMap();
+applyDefaultTarget();
+poll();
+setInterval(poll, 1500);
+</script>
+</body>
+</html>

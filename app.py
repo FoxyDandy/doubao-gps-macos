@@ -138,6 +138,28 @@ class Session:
         return proc.returncode, out
 
     def developer_mode_enabled(self, udid: str) -> bool:
+        if FROZEN:
+            # 打包版沒有 pymobiledevice3 CLI 可叫，改用 Python API 直接問 image mounter
+            from pymobiledevice3.lockdown import create_using_usbmux
+            from pymobiledevice3.services.mobile_image_mounter import MobileImageMounterService
+
+            async def ask() -> bool:
+                lockdown = await create_using_usbmux(serial=udid, autopair=False)
+                try:
+                    async with MobileImageMounterService(lockdown=lockdown) as mounter:
+                        return bool(await mounter.query_developer_mode_status())
+                finally:
+                    try:
+                        await lockdown.close()
+                    except Exception:
+                        pass
+
+            try:
+                self.log("查詢開發者模式狀態（內建 API）")
+                return self._run(ask())
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"查詢開發者模式失敗：{exc}", "error")
+                return False
         code, out = self._run_cli(["mounter", "query-developer-mode-status", "--udid", udid], timeout=60)
         low = out.lower()
         # CLI 會直接印 True / False
@@ -179,12 +201,21 @@ class Session:
                     "iPhone 尚未開啟開發者模式：設定 › 隱私權與安全性 › 開發者模式 › 開啟（會要求重新開機）。",
                 )
                 return
-            code, out = self._run_cli(["mounter", "auto-mount", "--udid", udid], timeout=300)
-            if code != 0:
-                self.log("auto-mount 回報：" + out.strip()[-500:], "error")
-                self._set("error", "掛載 Developer Disk Image 失敗，請確認手機已解鎖並保持連線。")
-                return
-            self.log("DDI 已就緒")
+            ios_ver = (self.device or {}).get("ios", "")
+            major = 0
+            try:
+                major = int(str(ios_ver).split(".")[0])
+            except Exception:
+                major = 0
+            if FROZEN and major >= 17:
+                self.log("開發者模式已開啟；iOS 17+ 走 RSD 通道，不需要掛載 DDI")
+            else:
+                code, out = self._run_cli(["mounter", "auto-mount", "--udid", udid], timeout=300)
+                if code != 0:
+                    self.log("auto-mount 回報：" + out.strip()[-500:], "error")
+                    self._set("error", "掛載 Developer Disk Image 失敗，請確認手機已解鎖並保持連線。")
+                    return
+                self.log("DDI 已就緒")
 
             self._set("connecting", "建立 DVT 連線…")
             if not self._start_worker(udid):
